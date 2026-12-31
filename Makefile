@@ -1,8 +1,12 @@
 export DOCKER_BUILDKIT := 1
 
-.PHONY: ubuntu
-ubuntu:
+.PHONY: build ubuntu
+build ubuntu:
 	docker build -t ubuntu-dots -f docker/ubuntu/Dockerfile .
+
+.PHONY: verify
+verify:
+	docker run --rm ubuntu-dots bash dotfiles/tests/verify_install.sh
 
 .PHONY: run-ubuntu
 run-ubuntu:
