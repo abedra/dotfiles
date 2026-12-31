@@ -118,10 +118,10 @@ function validate_requirements {
 function install_zsh_plugins {
   printf "Installing zsh plugins\t\t"
   mkdir -p ~/.zsh
-  if [ ! -d "~.zsh/zsh-autosuggestions" ]; then
+  if [ ! -d "$HOME/.zsh/zsh-autosuggestions" ]; then
     git clone https://github.com/zsh-users/zsh-autosuggestions ~/.zsh/zsh-autosuggestions >>$LOG_FILE 2>&1
   fi
-  if [ ! -d "~.zsh/zsh-syntax-highlighting" ]; then
+  if [ ! -d "$HOME/.zsh/zsh-syntax-highlighting" ]; then
     git clone https://github.com/zsh-users/zsh-syntax-highlighting.git ~/.zsh/zsh-syntax-highlighting >>$LOG_FILE 2>&1
   fi
   validate_installed
