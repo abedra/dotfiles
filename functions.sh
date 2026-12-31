@@ -1,183 +1,232 @@
-cd $(dirname $0)
-export DOTFILES=$(pwd)
+#!/usr/bin/env bash
+
+DOTFILES="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export DOTFILES
 
 RESET='\033[0;0m'
 RED='\033[1;31m'
 GREEN='\033[1;32m'
 
-CONFIG_DIR=$HOME/.config
-LOG_FILE=$DOTFILES/install.log
-LOCALRC_FILE=$HOME/.localrc
-NVIM_DIR=$HOME/.config/nvim
-TMUX_DIR=$HOME/.tmux
+CONFIG_DIR="$HOME/.config"
+LOG_FILE="$DOTFILES/install.log"
+LOCALRC_FILE="$HOME/.localrc"
+NVIM_DIR="$HOME/.config/nvim"
+TPM_DIR="$HOME/.tmux/plugins/tpm"
+
+# The step in progress. report_failure names it if the script exits early.
+CURRENT_STEP=""
 
 function setup_logging {
-  rm -f $LOG_FILE
+  CURRENT_STEP="Setting up logging"
+  # Keeps the console for report_failure: the trap can run while the failed
+  # command's redirect to the log is still in effect.
+  exec 3>&1
+  trap report_failure EXIT
+  : >"$LOG_FILE"
 }
 
+# Steps must not be called from an if, && or || context: that disables errexit
+# inside them, and a failure would go unnoticed.
+function start_step {
+  CURRENT_STEP="$1"
+  printf '%-31s ' "$CURRENT_STEP"
+}
+
+function finish_step {
+  printf '%b[INSTALLED]%b\n' "$GREEN" "$RESET"
+}
+
+function report_failure {
+  local STATUS=$?
+  if [ -n "$CURRENT_STEP" ]; then
+    printf '\n%b[FAILED]%b %s - see %s\n' "$RED" "$RESET" "$CURRENT_STEP" "$LOG_FILE" >&3
+    # bash 3.2 can report status 0 here after a nounset error
+    if [ "$STATUS" -eq 0 ]; then
+      STATUS=1
+    fi
+  fi
+  exit "$STATUS"
+}
+
+# For an unsupported platform, where there is no step or log to point to.
+function die {
+  CURRENT_STEP=""
+  printf '%s\n' "$1"
+  exit 1
+}
+
+# Removes a symlink. Moves anything else to the first free backup name.
 function backup {
-  local FILE=$1
-  if [ -L $FILE ]; then
-    rm $FILE
-  elif [ -e $FILE ]; then
-    mv $FILE $FILE.bak
+  local TARGET="$1"
+  local BACKUP="$TARGET.bak"
+  local NUMBER=1
+  if [ -L "$TARGET" ]; then
+    rm "$TARGET"
+  elif [ -e "$TARGET" ]; then
+    while [ -e "$BACKUP" ] || [ -L "$BACKUP" ]; do
+      BACKUP="$TARGET.bak.$NUMBER"
+      NUMBER=$((NUMBER + 1))
+    done
+    mv "$TARGET" "$BACKUP"
   fi
 }
 
 function link_with_backup {
-  local FILENAME=$1
-  local SOURCE=$DOTFILES/$FILENAME
-  local TARGET=$HOME/$FILENAME
-  backup $TARGET
-  ln -sf $SOURCE $TARGET
-}
-
-function replace_with_symlink {
-  local SOURCE=$DOTFILES/$1
-  local TARGET=$2
-  rm -rf $TARGET
-  ln -sf $SOURCE $TARGET
+  local SOURCE="$DOTFILES/$1"
+  local TARGET="$2"
+  mkdir -p "$(dirname "$TARGET")"
+  backup "$TARGET"
+  ln -s "$SOURCE" "$TARGET"
 }
 
 function link_ai_rules {
-  local SOURCE=$DOTFILES/config/ai/AGENTS.md
   local TARGET
-  for TARGET in $HOME/.claude/CLAUDE.md $HOME/.codex/AGENTS.md; do
-    mkdir -p $(dirname $TARGET)
-    backup $TARGET
-    ln -s $SOURCE $TARGET
+  for TARGET in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"; do
+    link_with_backup config/ai/AGENTS.md "$TARGET"
   done
 }
 
-function repeat {
-  for i in $(seq 1 $2); do printf "%s" $1; done
+function link_dotfiles {
+  local FILENAME
+  start_step "Linking config files"
+  for FILENAME in .gitconfig .tmux.conf .zshrc; do
+    link_with_backup "$FILENAME" "$HOME/$FILENAME"
+  done
+  link_ai_rules
+  link_with_backup config/starship/starship.toml "$CONFIG_DIR/starship.toml"
+  create_localrc
+  finish_step
 }
 
-function validate_installed {
-  if [ $? -eq 0 ]; then
-    printf "\t${GREEN}[INSTALLED]${RESET}\n"
-  else
-    printf "\t${RED}[FAILED]${RESET}\n"
-  fi
+function link_desktop_configs {
+  start_step "Linking desktop configs"
+  link_with_backup config/wezterm "$CONFIG_DIR/wezterm"
+  link_with_backup config/ghostty "$CONFIG_DIR/ghostty"
+  finish_step
+}
+
+function repeat {
+  local i
+  for ((i = 0; i < $2; i++)); do printf '%s' "$1"; done
 }
 
 function detect_distro {
-  if [ -f /etc/os-release ]; then
-    . /etc/os-release
-    DISTRO=$NAME
-  else
-    echo "Unable to detect OS Distro"
-    exit 1
+  local OS_RELEASE="${OS_RELEASE_FILE:-/etc/os-release}"
+  if [ ! -f "$OS_RELEASE" ]; then
+    die "Unable to detect OS Distro"
   fi
+  # shellcheck source=/dev/null
+  DISTRO="$(. "$OS_RELEASE" && printf '%s' "${NAME:-}")"
 }
 
 function install_starship {
-  printf "Installing starship\t\t"
-  mkdir -p ~/.local/bin
-  curl -sS https://starship.rs/install.sh | sh -s -- -y -b ~/.local/bin >>$LOG_FILE 2>&1
-  validate_installed
+  start_step "Installing starship"
+  mkdir -p "$HOME/.local/bin"
+  curl -fsSL https://starship.rs/install.sh | sh -s -- -y -b "$HOME/.local/bin" >>"$LOG_FILE" 2>&1
+  finish_step
 }
 
 function install_packages {
+  local PACKAGE_LIST="$1"
   if [[ "$OSTYPE" == "linux-gnu"* ]]; then
     detect_distro
-    printf "Installing packages for ${DISTRO}\t"
-    if [ "$DISTRO" == "Ubuntu" ]; then
-      printf "\t"
-      sudo apt-get update -y >>$LOG_FILE 2>&1
-      sudo xargs apt-get install -y <ubuntu/$1 >>$LOG_FILE 2>&1
-      printf "${GREEN}[INSTALLED]${RESET}\n"
-      install_starship
-    else
-      printf "${RED}[FAILED]${RESET} - Unable to detect package manager\n"
-      exit 1
+    if [ "$DISTRO" != "Ubuntu" ]; then
+      die "Unsupported Linux distribution: ${DISTRO:-unknown}"
     fi
+    start_step "Installing packages for $DISTRO"
+    {
+      sudo apt-get update -y
+      xargs sudo apt-get install -y <"$DOTFILES/ubuntu/$PACKAGE_LIST"
+    } >>"$LOG_FILE" 2>&1
+    finish_step
+    install_starship
   elif [[ "$OSTYPE" == "darwin"* ]]; then
-    printf "Installing packages for ${OSTYPE}\t"
-    brew install $(<mac/packages.list) >>$LOG_FILE 2>&1
-    printf "${GREEN}[INSTALLED]${RESET}\n"
+    start_step "Installing packages for $OSTYPE"
+    xargs brew install <"$DOTFILES/mac/$PACKAGE_LIST" >>"$LOG_FILE" 2>&1
+    finish_step
     install_aerospace
+  else
+    die "Unsupported operating system: $OSTYPE"
   fi
 }
 
 function validate_requirements {
-  required_commands=(git zsh curl)
-
-  for requirement in ${required_commands[@]}; do
-    printf "Checking for %s" ${requirement}
-    if command -v ${requirement} &>/dev/null; then
-      printf "\t\t\t${GREEN}[INSTALLED]${RESET}\n"
-    else
-      printf "\t\t\t${RED}[FAILED]${RESET}\n"
-      echo "Install all required programs and try again"
+  local REQUIREMENT
+  for REQUIREMENT in git zsh curl; do
+    start_step "Checking for $REQUIREMENT"
+    if ! command -v "$REQUIREMENT" &>/dev/null; then
+      printf '\nInstall all required programs and try again'
       exit 1
     fi
+    finish_step
   done
 }
 
 function install_zsh_plugins {
-  printf "Installing zsh plugins\t\t"
-  mkdir -p ~/.zsh
+  start_step "Installing zsh plugins"
+  mkdir -p "$HOME/.zsh"
   if [ ! -d "$HOME/.zsh/zsh-autosuggestions" ]; then
-    git clone https://github.com/zsh-users/zsh-autosuggestions ~/.zsh/zsh-autosuggestions >>$LOG_FILE 2>&1
+    git clone https://github.com/zsh-users/zsh-autosuggestions "$HOME/.zsh/zsh-autosuggestions" >>"$LOG_FILE" 2>&1
   fi
   if [ ! -d "$HOME/.zsh/zsh-syntax-highlighting" ]; then
-    git clone https://github.com/zsh-users/zsh-syntax-highlighting.git ~/.zsh/zsh-syntax-highlighting >>$LOG_FILE 2>&1
+    git clone https://github.com/zsh-users/zsh-syntax-highlighting.git "$HOME/.zsh/zsh-syntax-highlighting" >>"$LOG_FILE" 2>&1
   fi
-  validate_installed
+  finish_step
 }
 
 function install_lazyvim {
-  printf "Installing lazyvim\t\t"
+  start_step "Installing lazyvim"
   if [ ! -d "$NVIM_DIR" ]; then
-    git clone https://github.com/LazyVim/starter ~/.config/nvim >>$LOG_FILE 2>&1
-    rm -rf ~/.config/nvim/.git
+    git clone https://github.com/LazyVim/starter "$NVIM_DIR" >>"$LOG_FILE" 2>&1
+    rm -rf "$NVIM_DIR/.git"
   fi
-  validate_installed
-}
-
-function nvim_cleanup {
-  rm -rf ~/.local/share/nvim
-  rm -rf ~/.local/state/nvim
-  rm -rf ~/.cache/nvim
-  rm -rf ~/.config/nvim
+  finish_step
 }
 
 function install_tpm {
-  printf "Installing tmux plugin manager\t"
-  if [ ! -d "$TMUX_DIR" ]; then
-    mkdir -p $TMUX_DIR/plugins
-    git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm >>$LOG_FILE 2>&1
+  start_step "Installing tmux plugin manager"
+  if [ ! -d "$TPM_DIR" ]; then
+    mkdir -p "$(dirname "$TPM_DIR")"
+    git clone https://github.com/tmux-plugins/tpm "$TPM_DIR" >>"$LOG_FILE" 2>&1
   fi
-  validate_installed
+  finish_step
 }
 
 function install_scm_breeze {
-  printf "Installing scm_breeze\t\t"
+  local EMPTY_ZDOTDIR
+  start_step "Installing scm_breeze"
   if [ ! -d "$HOME/.scm_breeze" ]; then
-    git clone https://github.com/ndbroadbent/scm_breeze.git ~/.scm_breeze >>$LOG_FILE 2>&1
-    sh ~/.scm_breeze/install.sh >>$LOG_FILE 2>&1
+    git clone https://github.com/ndbroadbent/scm_breeze.git "$HOME/.scm_breeze" >>"$LOG_FILE" 2>&1
   fi
-  validate_installed
+  # Checked separately so that a rerun finishes an install that failed.
+  if [ ! -e "$HOME/.git.scmbrc" ]; then
+    # Our .zshrc already loads SCM Breeze. Point the installer at an empty
+    # directory so that it does not append to the linked file.
+    EMPTY_ZDOTDIR="$(mktemp -d)"
+    ZDOTDIR="$EMPTY_ZDOTDIR" bash "$HOME/.scm_breeze/install.sh" >>"$LOG_FILE" 2>&1
+    rm -rf "$EMPTY_ZDOTDIR"
+  fi
+  finish_step
 }
 
 function install_aerospace {
-  printf "Installing aerospace\t\t"
-  brew install --cask nikitabobko/tap/aerospace >>$LOG_FILE 2>&1
-  validate_installed
+  start_step "Installing aerospace"
+  brew install --cask nikitabobko/tap/aerospace >>"$LOG_FILE" 2>&1
+  finish_step
 }
 
 function create_localrc {
-  touch $LOCALRC_FILE
+  touch "$LOCALRC_FILE"
 }
 
 function create_required_directories {
-  if [ ! -d "$CONFIG_DIR" ]; then
-    mkdir -p $CONFIG_DIR
-  fi
+  start_step "Creating directories"
+  mkdir -p "$CONFIG_DIR"
+  finish_step
 }
 
 function footer {
+  CURRENT_STEP=""
   repeat "-" 35
-  printf "\nInstall complete. All logs have been saved to ${LOG_FILE}\n"
+  printf '\nInstall complete. All logs have been saved to %s\n' "$LOG_FILE"
 }

@@ -2,10 +2,12 @@
 
 set -o nounset
 set -o errexit
+set -o pipefail
 
-source $(pwd)/functions.sh
+# shellcheck source=functions.sh
+source "$(dirname "${BASH_SOURCE[0]}")/functions.sh"
 
-DESKTOP="false"
+DESKTOP="${DESKTOP:-false}"
 
 setup_logging
 install_packages packages.list
@@ -17,20 +19,10 @@ create_required_directories
 install_lazyvim
 install_tpm
 install_scm_breeze
-install_starship
 
-link_with_backup .gitconfig
-link_with_backup .tmux.conf
-link_with_backup .zshrc
-link_ai_rules
-
-replace_with_symlink config/starship/starship.toml $HOME/.config/starship.toml
-
-create_localrc
-
-if [ "$DESKTOP" == "true" ]; then
-  replace_with_symlink config/wezterm $HOME/.config/wezterm
-  replace_with_symlink config/ghostty $HOME/.config/ghostty
+link_dotfiles
+if [ "$DESKTOP" = "true" ]; then
+  link_desktop_configs
 fi
 
 footer
