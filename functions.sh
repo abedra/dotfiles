@@ -39,6 +39,16 @@ function replace_with_symlink {
   ln -sf $SOURCE $TARGET
 }
 
+function link_ai_rules {
+  local SOURCE=$DOTFILES/config/ai/AGENTS.md
+  local TARGET
+  for TARGET in $HOME/.claude/CLAUDE.md $HOME/.codex/AGENTS.md; do
+    mkdir -p $(dirname $TARGET)
+    backup $TARGET
+    ln -s $SOURCE $TARGET
+  done
+}
+
 function repeat {
   for i in $(seq 1 $2); do printf "%s" $1; done
 }
