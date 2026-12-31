@@ -4,8 +4,9 @@ cmake
 curl
 htop
 node
-sketchybar
-tree-sitter
+neovim
+felixkratz/formulae/sketchybar
+tree-sitter-cli
 lazygit
 gdu
 bottom
