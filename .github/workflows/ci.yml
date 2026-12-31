@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install lint tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck zsh
+      - run: make lint
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # Homebrew's newer bash comes first on the macOS runner's PATH.
+      - name: Use the system bash
+        if: runner.os == 'macOS'
+        run: echo /bin >>"$GITHUB_PATH"
+      - name: Check for bash 3.2
+        if: runner.os == 'macOS'
+        run: bash -c 'echo "$BASH $BASH_VERSION"; [[ $BASH_VERSION == 3.2.* ]]'
+      - run: make test
+
+  image:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: make build
+      - run: make verify
+
+  brew:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash tests/check_brew_packages.sh
