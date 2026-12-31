@@ -24,14 +24,10 @@ link_with_backup .tmux.conf
 link_with_backup .zshrc
 
 replace_with_symlink config/starship/starship.toml $HOME/.config/starship.toml
-replace_with_symlink config/neofetch $HOME/.config/neofetch
 
 create_localrc
 
 if [ "$DESKTOP" == "true" ]; then
-  echo "Installing desktop packages"
-  install_packages desktop.list
-  install_extra_packages desktop-extra.list
   replace_with_symlink config/wezterm $HOME/.config/wezterm
   replace_with_symlink config/ghostty $HOME/.config/ghostty
 fi

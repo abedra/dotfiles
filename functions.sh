@@ -61,18 +61,6 @@ function detect_distro {
   fi
 }
 
-function install_yay {
-  if [ ! -d "yay" ]; then
-    printf "Installing yay\t\t\t"
-    sudo pacman -S --noconfirm --needed base-devel >>$LOG_FILE 2>&1
-    git clone https://aur.archlinux.org/yay.git >>$LOG_FILE 2>&1
-    cd yay
-    makepkg -si --noconfirm >>$LOG_FILE 2>&1
-    cd ..
-  fi
-  validate_installed
-}
-
 function install_starship {
   printf "Installing starship\t\t"
   mkdir -p ~/.local/bin
@@ -90,15 +78,6 @@ function install_packages {
       sudo xargs apt-get install -y <ubuntu/$1 >>$LOG_FILE 2>&1
       printf "${GREEN}[INSTALLED]${RESET}\n"
       install_starship
-    elif [ "$DISTRO" == "Arch Linux" ]; then
-      sudo pacman -Sy --noconfirm >>$LOG_FILE 2>&1
-      sudo pacman -S - --noconfirm <arch/$1 >>$LOG_FILE 2>&1
-      printf "${GREEN}[INSTALLED]${RESET}\n"
-      install_yay
-    elif [ "$DISTRO" == "Rocky Linux" ]; then
-      sudo dnf install -y $(<rocky/$1) >>$LOG_FILE 2>&1
-      printf "${GREEN}[INSTALLED]${RESET}\n"
-      install_starship
     else
       printf "${RED}[FAILED]${RESET} - Unable to detect package manager\n"
       exit 1
@@ -109,12 +88,6 @@ function install_packages {
     printf "${GREEN}[INSTALLED]${RESET}\n"
     install_aerospace
   fi
-}
-
-function install_extra_packages {
-  printf "Installing extra packages for ${DISTRO}\t"
-  yay -S - --noconfirm <arch/$1 >>$LOG_FILE 2>&1
-  printf "${GREEN}[INSTALLED]${RESET}\n"
 }
 
 function validate_requirements {
