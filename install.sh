@@ -22,6 +22,7 @@ install_starship
 link_with_backup .gitconfig
 link_with_backup .tmux.conf
 link_with_backup .zshrc
+link_ai_rules
 
 replace_with_symlink config/starship/starship.toml $HOME/.config/starship.toml
 
