@@ -1,4 +1,4 @@
-FROM ubuntu:22.04
+FROM ubuntu:26.04
 
 RUN apt-get update -y
 RUN apt-get install sudo software-properties-common -y
